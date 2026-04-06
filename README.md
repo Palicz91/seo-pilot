@@ -30,8 +30,10 @@ Most SEO tools tell you what happened. seo-pilot tells you what to **do** and th
 ## Quick start
 
 ```bash
-# Install
-pip install seo-pilot
+# Install from source
+git clone https://github.com/Palicz91/seo-pilot.git
+cd seo-pilot
+pip install -e .
 
 # Interactive setup
 seo-pilot init
