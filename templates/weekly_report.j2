@@ -1,0 +1,73 @@
+{# Weekly SEO report — HTML format for Telegram, strips to plain text via reporter.py #}
+{% set t = data.site_totals or {} %}
+{% set period = data.period or {} %}
+<b>SEO Weekly Report</b>
+{{ period.start | default('?') }} – {{ period.end | default('?') }}
+
+<b>Site totals</b>
+  Impressions: {{ t.impressions | default(0) | num }}  ({{ t.impressions_change_pct | pct }})
+  Clicks: {{ t.clicks | default(0) | num }}  ({{ t.clicks_change_pct | pct }})
+  CTR: {{ "%.1f" | format(t.ctr | default(0)) }}%  ({{ t.ctr_change_pct | pct }})
+  Avg position: {{ t.avg_position | pos }}  {{ t.position_change | delta }}
+
+{% if data.low_hanging_fruit %}
+——————————————
+<b>Low hanging fruit</b> ({{ data.low_hanging_fruit | length }})
+{% for item in data.low_hanging_fruit[:10] %}
+{% if item.urgency == "high" %}🔴{% elif item.urgency == "medium" %}🟡{% else %}🟢{% endif %} <code>{{ "%.1f" | format(item.position | default(0)) }}</code>  {{ item.query | default('') }}
+   {{ item.url | default('') }}
+   Score: {{ item.score | default(0) }}  |  Impressions: {{ item.impressions | default(0) | num }}
+{% endfor %}
+{% if data.low_hanging_fruit | length > 10 %}
+  ... and {{ data.low_hanging_fruit | length - 10 }} more
+{% endif %}
+{% endif %}
+
+{% if data.content_gaps %}
+——————————————
+<b>Content gaps</b> ({{ data.content_gaps | length }})
+{% for gap in data.content_gaps[:8] %}
+  • "{{ gap.query | default('') }}" — {{ gap.impressions | default(0) | num }} imp, pos {{ gap.position | pos }}
+  {% if gap.suggested_url %}  → Suggested page: {{ gap.suggested_url }}{% endif %}
+{% endfor %}
+{% endif %}
+
+{% if data.rising_queries %}
+——————————————
+<b>Rising queries</b> ({{ data.rising_queries | length }})
+{% for q in data.rising_queries[:8] %}
+  ↑ "{{ q.query | default('') }}" — {{ q.clicks | default(0) | num }} clicks, {{ q.impressions | default(0) | num }} imp  {{ q.position_change | delta }}
+{% endfor %}
+{% endif %}
+
+{% if data.position_drops %}
+——————————————
+<b>Position drops</b> ({{ data.position_drops | length }})
+{% for d in data.position_drops[:8] %}
+  ↓ "{{ d.query | default('') }}" — {{ d.old_position | pos }} → {{ d.new_position | pos }}  ({{ d.change | delta }})
+     {{ d.url | default('') }}
+{% endfor %}
+{% endif %}
+
+{% if data.auto_tracked_pages %}
+——————————————
+<b>Auto-tracked pages</b> ({{ data.auto_tracked_pages | length }})
+{% for p in data.auto_tracked_pages[:8] %}
+  {{ p.url | default('') }}
+    {{ p.impressions | default(0) | num }} imp  |  {{ p.clicks | default(0) | num }} clicks  |  pos {{ p.position | pos }}
+{% endfor %}
+{% endif %}
+
+{% if data.recommendations %}
+——————————————
+<b>Recommendations</b>
+{% for rec in data.recommendations %}
+  {{ loop.index }}. {{ rec }}
+{% endfor %}
+{% endif %}
+
+——————————————
+Open actions: <b>{{ data.open_actions_count | default(0) }}</b>
+{% if data.open_actions_count and data.open_actions_count > 0 %}
+Run <code>seo-pilot actions list</code> to see details.
+{% endif %}

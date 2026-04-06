@@ -1,0 +1,59 @@
+# seo-pilot configuration
+# Copy to config.yaml and fill in your values
+# Or run: seo-pilot init
+
+site:
+  domain: "example.com"
+  gsc_property: "sc-domain:example.com"  # or "https://example.com/"
+  sitemap: "https://example.com/sitemap.xml"  # optional, auto-detected from robots.txt
+
+auth:
+  gsc_credentials: "./credentials.json"  # Google service account JSON
+
+storage:
+  type: "sqlite"  # sqlite | postgres
+  # SQLite (default, zero config):
+  path: "./seo-pilot.db"
+  # Postgres (optional):
+  # url: "postgresql://user:pass@localhost:5432/seo_pilot"
+
+notifications:
+  - type: telegram
+    token_env: "TELEGRAM_BOT_TOKEN"  # reads from env var
+    chat_id: "123456789"
+  # - type: slack
+  #   webhook_env: "SLACK_WEBHOOK_URL"
+  # - type: webhook
+  #   url: "https://your-endpoint.com/seo-events"
+
+llm:
+  provider: "gemini"  # claude | openai | gemini | ollama
+  model: "gemini-2.0-flash"  # model name for the provider
+  api_key_env: "GEMINI_API_KEY"  # reads from env var
+  # For Ollama:
+  # provider: "ollama"
+  # model: "llama3"
+  # base_url: "http://localhost:11434"
+
+schedule:
+  weekly_review: "monday 05:30"  # day + time (local timezone)
+  monthly_review: "first_monday"  # runs on first Monday of each month
+
+content:
+  # How to discover your pages (tried in order):
+  # 1. sitemap.xml (if configured above)
+  # 2. GSC data (pages with impressions)
+  # 3. Manual list below
+  blog_url_pattern: "/blog/"  # URL prefix that identifies blog posts
+  # manual_urls:
+  #   - "/blog/my-first-post"
+  #   - "/blog/my-second-post"
+
+guidelines:
+  path: "./guidelines/default.md"  # SEO rules, customize or use default
+
+baseline:
+  # Set after first run, or manually:
+  # weekly_impressions: 1000
+  # weekly_clicks: 50
+  # avg_position: 15.0
