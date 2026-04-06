@@ -393,6 +393,24 @@ def review(
             analysis_data = run_analysis(cfg, period=review_type)
             progress.update(task, description="Generating report...")
 
+            # --- Title suggestions for high-score LHF pages ---
+            lhf = analysis_data.get("low_hanging_fruit", [])
+            high_score_lhf = [p for p in lhf if p.get("lhf_score", 0) >= 0.70][:10]
+            if high_score_lhf:
+                progress.update(task, description="Generating title suggestions...")
+                from seo_pilot.llm import suggest_titles
+
+                title_pages = [
+                    {"url": p.get("key", ""), "title": p.get("key", "")}
+                    for p in high_score_lhf
+                ]
+                suggestions = suggest_titles(title_pages, queries=high_score_lhf, config=cfg)
+                if suggestions:
+                    analysis_data["title_suggestions"] = [
+                        {"url": s.url, "current_title": s.current_title, "suggestions": s.suggestions}
+                        for s in suggestions
+                    ]
+
             from seo_pilot.reporter import generate_monthly_report, generate_weekly_report
 
             if monthly:
@@ -604,6 +622,147 @@ def actions_resolve(
     except Exception as exc:
         console.print(f"[red]Failed to resolve action:[/red] {exc}")
         raise typer.Exit(1)
+
+
+# ---------------------------------------------------------------------------
+# score-content
+# ---------------------------------------------------------------------------
+
+SCORING_PROMPT = (
+    "You are an SEO content analyst. Score each page on 5 dimensions (1-10 scale):\n"
+    "1. search_volume: estimated organic search demand for the topic\n"
+    "2. product_relevance: how well the page relates to the site's core product/service\n"
+    "3. competition: how hard it is to rank (10 = easy, 1 = very competitive)\n"
+    "4. conversion_potential: likelihood a visitor converts (lead, signup, purchase)\n"
+    "5. uniqueness: how differentiated the content is from competitors\n\n"
+    "Return valid JSON: a list of objects with keys \"url\", \"search_volume\", "
+    "\"product_relevance\", \"competition\", \"conversion_potential\", \"uniqueness\", "
+    "\"total\" (sum of all 5). Nothing else."
+)
+
+
+@app.command("score-content")
+def score_content(
+    config: Annotated[
+        Path,
+        typer.Option("--config", "-c", help="Path to config file."),
+    ] = _DEFAULT_CONFIG_PATH,
+) -> None:
+    """Score all site pages on 5 SEO dimensions using the configured LLM."""
+    import json
+    import os
+
+    import httpx
+
+    cfg = _load_config(config)
+    llm_cfg = cfg.get("llm", {})
+    provider = llm_cfg.get("provider", "").lower()
+
+    if not provider:
+        console.print("[red]No LLM provider configured.[/red] Run seo-pilot init first.")
+        raise typer.Exit(1)
+
+    # Gather pages from storage (GSC page data)
+    storage_cfg = cfg.get("storage", {})
+    db_path = storage_cfg.get("path", "./seo-pilot.db")
+
+    try:
+        from seo_pilot.storage import Storage
+
+        store = Storage(db_path)
+        from datetime import date, timedelta
+
+        end = date.today() - timedelta(days=1)
+        start = end - timedelta(days=28)
+        pages = store.get_aggregated_data(start, end, dimension_type="page")
+    except Exception as exc:
+        console.print(f"[red]Failed to load page data:[/red] {exc}")
+        console.print("Run [bold]seo-pilot sync[/bold] first.")
+        raise typer.Exit(1)
+
+    if not pages:
+        console.print("[yellow]No page data found.[/yellow] Run seo-pilot sync first.")
+        raise typer.Exit(0)
+
+    console.print(f"Scoring {len(pages)} pages...")
+
+    # Build prompt
+    page_lines = []
+    for p in pages[:50]:  # cap to keep prompt size reasonable
+        page_lines.append(f"- {p['key']} (impressions: {p['impressions']}, clicks: {p['clicks']}, pos: {p['position']:.1f})")
+    user_prompt = "Score these pages:\n" + "\n".join(page_lines)
+
+    # Call LLM (reuse the provider logic from llm.py)
+    from seo_pilot.llm import _call_claude, _call_gemini, _call_ollama, _call_openai
+
+    api_key_env = llm_cfg.get("api_key_env", "")
+    api_key = os.environ.get(api_key_env, "") if api_key_env else ""
+    model = llm_cfg.get("model", "")
+
+    try:
+        # Temporarily override system prompt via full message
+        full_prompt = SCORING_PROMPT + "\n\n" + user_prompt
+
+        if provider == "claude":
+            raw = _call_claude(full_prompt, api_key=api_key, model=model or "claude-sonnet-4-20250514")
+        elif provider == "openai":
+            base_url = llm_cfg.get("base_url", "https://api.openai.com/v1")
+            raw = _call_openai(full_prompt, api_key=api_key, model=model or "gpt-4o-mini", base_url=base_url)
+        elif provider == "gemini":
+            raw = _call_gemini(full_prompt, api_key=api_key, model=model or "gemini-2.0-flash")
+        elif provider == "ollama":
+            base_url = llm_cfg.get("base_url", "http://localhost:11434")
+            raw = _call_ollama(full_prompt, model=model or "llama3", base_url=base_url)
+        else:
+            console.print(f"[red]Unknown LLM provider:[/red] {provider}")
+            raise typer.Exit(1)
+    except Exception as exc:
+        console.print(f"[red]LLM call failed:[/red] {exc}")
+        raise typer.Exit(1)
+
+    # Parse response
+    text = raw.strip()
+    if text.startswith("```"):
+        first_nl = text.find("\n")
+        last_fence = text.rfind("```")
+        if last_fence > first_nl:
+            text = text[first_nl + 1 : last_fence].strip()
+
+    try:
+        scores = json.loads(text)
+    except json.JSONDecodeError:
+        start_idx = text.find("[")
+        end_idx = text.rfind("]")
+        if start_idx >= 0 and end_idx > start_idx:
+            scores = json.loads(text[start_idx : end_idx + 1])
+        else:
+            console.print("[red]Could not parse LLM response.[/red]")
+            console.print(raw[:500])
+            raise typer.Exit(1)
+
+    # Display results
+    table = Table(title="Content scores")
+    table.add_column("URL", style="cyan", max_width=50)
+    table.add_column("Search vol", justify="right")
+    table.add_column("Relevance", justify="right")
+    table.add_column("Competition", justify="right")
+    table.add_column("Conversion", justify="right")
+    table.add_column("Uniqueness", justify="right")
+    table.add_column("Total", justify="right", style="bold")
+
+    for s in sorted(scores, key=lambda x: x.get("total", 0), reverse=True):
+        table.add_row(
+            s.get("url", "")[:50],
+            str(s.get("search_volume", "")),
+            str(s.get("product_relevance", "")),
+            str(s.get("competition", "")),
+            str(s.get("conversion_potential", "")),
+            str(s.get("uniqueness", "")),
+            str(s.get("total", "")),
+        )
+
+    console.print(table)
+    console.print(f"\n[green]Scored {len(scores)} pages.[/green]")
 
 
 # ---------------------------------------------------------------------------

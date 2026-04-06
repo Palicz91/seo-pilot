@@ -280,6 +280,92 @@ def _build_recommendations(r: AnalysisResult, blog_slugs: list[str]) -> list[str
     return recs
 
 
+def measure_resolved_impact(
+    pages_current: list[dict[str, Any]],
+    storage: Any,
+) -> list[dict[str, Any]]:
+    """Measure the impact of recently resolved actions and backfill impact_notes.
+
+    Looks at actions resolved in the last 30 days that have no ``impact_notes``
+    yet.  For LHF-type actions, extracts the URL from the title, finds current
+    GSC page data, and computes position and CTR deltas vs the snapshot stored
+    in ``details_json``.
+
+    Parameters
+    ----------
+    pages_current:
+        Current-period aggregated page data (list of dicts with ``key``,
+        ``position``, ``ctr``, ``impressions``, ``clicks``).
+    storage:
+        A ``Storage`` instance used to query and update actions.
+
+    Returns a list of dicts describing the measured impact for each action.
+    """
+    from datetime import datetime, timedelta
+
+    cutoff = datetime.utcnow() - timedelta(days=30)
+    resolved = storage.get_actions(status="resolved", limit=200)
+    pages_map = {p["key"]: p for p in pages_current}
+
+    results: list[dict[str, Any]] = []
+
+    for action in resolved:
+        # Skip if already has impact notes or resolved before the window
+        if action.impact_notes:
+            continue
+        if action.resolved_at and action.resolved_at < cutoff:
+            continue
+
+        # Only measure LHF actions for now
+        if action.type != "low_hanging_fruit":
+            continue
+
+        details = action.details
+        url = details.get("url") or details.get("key", "")
+        if not url:
+            # Try extracting URL from the title (format: "LHF: <url> ...")
+            parts = action.title.split()
+            for part in parts:
+                if part.startswith("http"):
+                    url = part.rstrip(")")
+                    break
+
+        if not url or url not in pages_map:
+            continue
+
+        current = pages_map[url]
+        old_pos = details.get("position", 0.0)
+        old_ctr = details.get("ctr", 0.0)
+        new_pos = current.get("position", 0.0)
+        new_ctr = current.get("ctr", 0.0)
+
+        pos_delta = old_pos - new_pos  # positive = improved
+        ctr_delta = new_ctr - old_ctr  # positive = improved
+
+        note = (
+            f"Position: {old_pos:.1f} -> {new_pos:.1f} ({pos_delta:+.1f}), "
+            f"CTR: {old_ctr:.4f} -> {new_ctr:.4f} ({ctr_delta:+.4f})"
+        )
+
+        # Update the action in storage
+        action.impact_notes = note
+        storage.upsert_action(action)
+
+        results.append({
+            "action_id": action.id,
+            "title": action.title,
+            "url": url,
+            "position_delta": round(pos_delta, 1),
+            "ctr_delta": round(ctr_delta, 4),
+            "impact_notes": note,
+        })
+
+        logger.info("Impact measured for action #%s: %s", action.id, note)
+
+    logger.info("Measured impact for %d resolved actions", len(results))
+    return results
+
+
 def result_to_dict(r: AnalysisResult) -> dict[str, Any]:
     """Serialise an ``AnalysisResult`` to a plain dict (JSON-safe)."""
     return {
