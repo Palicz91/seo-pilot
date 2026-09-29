@@ -194,7 +194,7 @@ guidelines:
 def _default_model(provider: str) -> str:
     return {
         "gemini": "gemini-2.0-flash",
-        "claude": "claude-sonnet-4-20250514",
+        "claude": "claude-sonnet-5-5",
         "openai": "gpt-4o-mini",
     }.get(provider, "")
 
@@ -704,7 +704,7 @@ def score_content(
         full_prompt = SCORING_PROMPT + "\n\n" + user_prompt
 
         if provider == "claude":
-            raw = _call_claude(full_prompt, api_key=api_key, model=model or "claude-sonnet-4-20250514")
+            raw = _call_claude(full_prompt, api_key=api_key, model=model or "claude-sonnet-5-5")
         elif provider == "openai":
             base_url = llm_cfg.get("base_url", "https://api.openai.com/v1")
             raw = _call_openai(full_prompt, api_key=api_key, model=model or "gpt-4o-mini", base_url=base_url)

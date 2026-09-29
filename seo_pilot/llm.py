@@ -259,7 +259,7 @@ def suggest_titles(
         if provider == "claude":
             if not api_key:
                 raise ValueError(f"Missing env var: {api_key_env}")
-            raw = _call_claude(user_prompt, api_key=api_key, model=model or "claude-sonnet-4-20250514")
+            raw = _call_claude(user_prompt, api_key=api_key, model=model or "claude-sonnet-5-5")
 
         elif provider == "openai":
             if not api_key:
